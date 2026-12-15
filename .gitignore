@@ -1,7 +1,18 @@
 # 账号凭证与签到历史,敏感数据禁止提交
 data/
+data*/
 
 node_modules/
 
 # 计划任务运行日志
 logs/
+*.log
+
+# 环境变量与本地工具配置(可能含 Token)
+.env
+.env.*
+.trae/
+.vscode/mcp.json
+
+# 本地截图与临时产物
+.screenshots/
