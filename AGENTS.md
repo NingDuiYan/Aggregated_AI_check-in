@@ -24,9 +24,13 @@ auto-checkin-server/
 │   │   ├── index.js            # 平台适配器注册表（register / getAdapter / listAdapters）
 │   │   ├── trae.js             # Trae 适配器（纯 API + token/deviceId）
 │   │   ├── workbuddy.js        # WorkBuddy 适配器（共享浏览器上下文 + cookie）
-│   │   ├── modelscope.js       # 魔搭适配器（访问令牌/Cookie 触发每日登录魔粒）
-│   │   ├── astudio.js          # 讯飞 AStudio 适配器（accountId/token 领取每日登录积分）
-│   │   └── custom.js           # 自定义 HTTP 签到适配器（用户自填地址/请求头/请求体）
+│   │   ├── qoder.js            # Qoder 适配器（PAT 换 jobToken 后领每日赠送积分）
+│   │   ├── zcode.js            # ZCode 适配器（会话 token 读横幅投放并领每日礼包）
+│   │   └── minimax.js          # MiniMax Code 适配器（access token + 请求签名领签到积分）
+│   ├── local/
+│   │   ├── trae.js             # 本机 Trae 登录态读取（调用 scripts/decrypt-token.js）
+│   │   ├── zcode.js            # 本机 ZCode 登录态读取（AES-256-GCM 解密，`enc:v2:os` 走系统钥匙串）
+│   │   └── minimax.js          # 本机 MiniMax Code 登录态读取（只读 access token，不替客户端刷新）
 │   ├── checkin.js              # 统一签到分发器 doCheckin(account)，屏蔽平台差异与异常兜底
 │   ├── scheduler.js            # 每分钟轮询调度（网页可配置时刻/开关/重试、按账号精准重试、并发控制、防重入、触发推送）
 │   ├── notify.js               # 签到结果推送（Server酱 / Bark / Telegram，支持仅失败推送与测试通知）
@@ -60,7 +64,7 @@ auto-checkin-server/
 ### 3.1 签到与调度链路
 - **统一入口**：单账号与批量签到统一走 `scheduler.runOne(account)` / `scheduler.runAll({ accounts })`，内部调用 `lib/checkin.js` 的 `doCheckin(account)` 并负责写历史与 `lastCheckin`，禁止在路由层重复实现落库逻辑。
 - **可配置调度**：`scheduler.getScheduleConfig()` 从 `data/settings.json` 的 `schedule` 字段读取配置（默认 `enabled: true, hour: 8, minute: 30, retryIntervalMinutes: 30, maxAttempts: 3`），修改后**实时生效**，无需重启服务。
-- **按账号精准重试**：`scheduler.needsCheckinToday(account, today)` 根据账号自身 `lastCheckin` 判断当天是否仍需签到；重试只跑未签成的账号，不会因部分账号成功而跳过失败账号。
+- **按账号精准重试**：`scheduler.needsCheckinToday(account, today)` 根据账号自身 `lastCheckin` 判断当天是否仍需签到；若适配器提供 `dayStart(now)`（如 Qoder 每天 10:00 换轮），则按该平台的轮次起点判断，而不是自然日；重试只跑未签成的账号，不会因部分账号成功而跳过失败账号。
 - **防重入与并发**：`scheduler.runAll()` 通过 `inFlight` 复用进行中的任务，并发上限 `CHECKIN_CONCURRENCY = 3`。
 - **手动全量补全**：`scheduler.runAllAccounts()` 会先等待进行中的自动任务结束，再补签剩余账号，并把当天已签成的账号补进结果，保证前端统计覆盖全部账号而非某个子集。
 - **状态展示一致**：`scheduler.getNextRun()` 以待签账号实际状态为准（而非仅看 `lastRunDate`），当天收工后新增账号会返回 `pending: true`，避免「显示明天、实际马上补签」的矛盾。
@@ -80,11 +84,12 @@ auto-checkin-server/
 - 凭证脱敏只暴露长度（`<已隐藏,共 N 字符>`），不得在列表接口返回任何凭证前缀。
 - `server.js` 导出 `{ createApp, startServer }` 且仅在 `require.main === module` 时自动监听，方便测试以 `startServer({ port: 0, enableScheduler: false })` 启动隔离实例。
 
-### 3.4 内置平台与自定义签到
-- 内置平台：`trae`、`workbuddy`、`modelscope`、`astudio`、`custom`，前端平台卡片、添加表单与更新表单全部由 `GET /api/platforms` 的 `credentialSchema` 驱动。
-- `modelscope`：`ms-` 开头按 `Authorization: Bearer` 发送，其余按整串 Cookie 发送；请求 `GET /api/v1/users/login/info` 触发当日魔粒发放（魔搭无签到按钮，重复调用不会重复发放）。
-- `astudio`：先查 `client-popups/pending` 中的 `DAILY_REWARD_DIALOG` 弹窗，再 `POST client-popups/complete` 领取；cookie 由 `accountId` / `token` / `ssoSessionId` 拼出，业务码 1002/1005/80000 视为登录态失效。
-- `custom`：把地址、方法、请求头、请求体存进账号凭证，用于智谱清言等暂无公开接口的平台；命中 `expiredKeyword` 标记过期，`successKeyword` 用于判定成功，未填则以 HTTP 2xx 为成功。
+### 3.4 内置平台与项目边界
+- 内置平台：`trae`、`workbuddy`、`qoder`、`zcode`、`minimax`；前端平台卡片、添加表单与更新表单全部由 `GET /api/platforms` 的 `credentialSchema` 驱动。
+- **项目边界**：只接「个人 AI 编程 / 编辑器类」平台的每日签到领额度（Trae、WorkBuddy 这类）。模型社区（魔搭）、聊天助手（智谱清言）、通用网站签到一律不接，保持定位单一。
+- `qoder`：个人访问令牌（PAT）→ `POST {openApi}/api/v1/jobToken/exchange` 换 jobToken → `GET /sash/api/v1/me/campaigns` 找当天 `CLAIM_BENEFIT` → `POST .../campaigns/{id}/claim`。国内版 `openapi.qoder.com.cn`、海外版 `openapi.qoder.sh`，由凭证 `region` 选择（默认 `cn`）。每日活动按 UTC+8 的 10:00 换轮，早于 10:00 返回「活动未开始」让调度重试；`replayed` 与 `claimStatus !== CLAIMABLE` 都按「今日已领」处理。由于轮次跨自然日，适配器额外提供 `dayStart(now)`，`scheduler.needsCheckinToday` 对这类平台按本轮起点判断是否已签，不套用自然日。
+- `zcode`：`GET {zcode.z.ai}/api/v1/marketing/touch?seq=0` 读横幅投放，递归找 `claim_zcode_plan` 的 `plan_id`，再 `POST /api/v1/zcode-plan/billing/claim` 逐个领取。业务码 0 成功、1003 已领、1004 无资格、3002 限流、3007 需客户端安全校验（只能提示去 App 领取）。凭证是客户端会话 token，不是 GLM Coding Plan 的 API Key；请求必须带 `X-ZCode-App-Version`（版本过低时横幅 feed 直接返回空）。支持从本机读取（`lib/local/zcode.js` 解密 `~/.zcode/v2/credentials.json` 的 `zcodejwttoken`，兼容明文 / `enc:v1` / `enc:v2:env` / `enc:v2:os`）。
+- `minimax`：`GET/POST {origin}/minimax-cloud/api/v1/signin/{status,claim}?timezone_id=<IANA>`，必须带 `x-timestamp` 与 `x-signature = md5(时间戳 + 盐 + 请求体)`；`agent.minimax.io` 会 307 跳到 `agent.minimaxi.com`，因此自行跟随重定向并保留 `Authorization`（交给 fetch 跟随会丢 token）。`region=cn` 用 `agent.minimax.cn`。签到表 `status`：2 可领、3 已领；`claim_result`：1 成功、2 今天已领。支持从本机读取（`lib/local/minimax.js` 读 `~/.minimax/auth/<env>/<region>/mcode-public/auth.json`，取过期时间最晚的一条并只读不刷新）。
 - 平台内部接口随时可能改版，适配器只依赖抓到的请求形态；失效时优先修改对应适配器文件，不要在路由层做平台特判。
 
 ## 4. HTTP API 概览
@@ -98,8 +103,8 @@ auto-checkin-server/
 | PUT | `/api/accounts/:id` | 更新已有账号 `{ name?, credential? }`（判重排除自身，冲突返回 409） |
 | DELETE | `/api/accounts/:id` | 删除账号 |
 | POST | `/api/accounts/:id/checkin` | 手动签到单个账号（内部走 `scheduler.runOne`，同时更新 `lastCheckin` 与写入历史） |
-| POST | `/api/accounts/trae/local` | 调用 `scripts/decrypt-token.js` 一键读取本机 Trae 登录态并添加 |
-| POST | `/api/accounts/:id/refresh-trae` | 从本机 Trae 桌面端一键刷新已有 Trae 账号凭证 |
+| POST | `/api/accounts/:platform/local` | 从本机客户端读取登录态并添加账号（仅 `readLocalCredential` 平台：`trae`、`zcode`、`minimax`） |
+| POST | `/api/accounts/:id/refresh-local` | 从本机客户端一键刷新已有账号凭证（同上平台） |
 | POST | `/api/bind/workbuddy/start` | 发起 WorkBuddy 扫码绑定（可选 `accountId` 表示为已有账号重绑续期，进行中的会话上限 2 个） |
 | GET | `/api/bind/workbuddy/status/:sessionId` | 轮询扫码绑定状态、二维码截图与 `updated` 标记 |
 | POST | `/api/bind/workbuddy/cancel/:sessionId` | 取消进行中的扫码绑定并关闭浏览器上下文 |
@@ -141,7 +146,7 @@ module.exports = {
 
 ## 6. 安全红线与开发规范
 
-- **敏感数据保护**：严禁读取、打印、截图、上传或提交 `data/` 下的真实凭证、Cookie、Token 与通知密钥。
+- **敏感数据保护**：严禁读取、打印、截图、上传或提交本项目 `data/` 下的真实凭证、Cookie、Token 与通知密钥；本机客户端凭据的使用边界见 6.1。
 - **本机防 CSRF**：`server.js` 对所有非 `GET/HEAD/OPTIONS` 请求校验 `Origin` 必须与本机 `Host` 同源，不要放宽跨域策略。
 - **异步错误兜底**：Express 4 中所有 `async` 路由必须用 `wrap(...)` 包装，防止未捕获 rejection 导致进程崩溃。
 - **防 XSS**：前端 `public/app.js` 中所有动态插入 HTML 的文本与属性必须经过 `esc()` 转义。
@@ -150,6 +155,22 @@ module.exports = {
   - 2 空格缩进、单引号、无分号，与现有代码保持一致。
   - 注释使用简洁中文，重点说明设计原因与边界条件。
 - **文档同步**：完成阶段性功能、架构调整或 API 变更后，同步更新 [PROGRESS.md](./PROGRESS.md) 与本文件。
+
+### 6.1 敏感信息禁止上传仓库（硬性红线）
+
+- **绝对禁止提交、推送、上传或外发**：`data/` 与 `data*/`（`accounts.json` / `settings.json` / `history.json` / `state.json`）、`logs/`、`*.log`、`.env` 与 `.env.*`、`.trae/`（MCP 配置常带密钥）、`node_modules/`、任何截图或导出文件。以上已在 [.gitignore](./.gitignore) 中忽略，**不要改动这些忽略规则**来「图方便」。
+- **本机客户端凭据只在本机内存中使用，禁止落盘与非必要外发**：
+  - Trae：`scripts/decrypt-token.js` 解出的 `token` / `deviceId`；
+  - ZCode：`~/.zcode/v2/credentials.json` 的 `zcodejwttoken` 及系统钥匙串里的 `ZCode Credential Encryption` 密钥；
+  - MiniMax Code：`~/.minimax/auth/<env>/<region>/mcode-public/auth.json` 的 `accessToken` / `refreshToken`；
+  - Qoder：个人访问令牌（PAT）。
+  这些值不得写入日志、注释、测试快照、`docs/`、issue、聊天记录或任何外部服务；调试时最多输出长度或布尔值（如 `tokenLength=255`）。
+- **测试与验证**：所有测试必须使用临时 `DATA_DIR`，禁止对默认 `data/` 做写操作；禁止在测试里断言凭据原文。
+- **提交前自检**（每次 `git add` 后执行）：
+  - `git status --short` 确认没有 `data/`、`logs/`、`.env*`、截图等未跟踪文件被加入；
+  - `git diff --cached --stat` 复核改动范围，必要时 `git diff --cached` 逐行确认；
+  - 发现敏感文件已进入暂存区：`git restore --staged <file>` 后从工作区删除，不要直接提交。
+- **一旦误提交**：删除文件并不能消除历史中的泄露，必须立即在对应平台**轮换凭证/密钥**（重新登录客户端或重新生成 PAT），再清理历史（`git filter-repo` 等），并把事件记录到 [PROGRESS.md](./PROGRESS.md) 的技术债里。
 
 ## 7. 常用命令与测试验证规范
 

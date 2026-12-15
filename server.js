@@ -208,28 +208,38 @@ function createApp() {
   })
 
   /**
-   * 从本机 Trae 桌面端一键读取登录凭证并添加账号
+   * 从本机客户端一键读取登录态并添加账号(仅支持 readLocalCredential 的平台)
    */
-  app.post('/api/accounts/trae/local', wrap(async (req, res) => {
+  app.post('/api/accounts/:platform/local', wrap(async (req, res) => {
+    const platform = String(req.params.platform || '').trim()
+    const adapter = adapters.getAdapter(platform)
+    if (!adapter || typeof adapter.readLocalCredential !== 'function') {
+      return res.status(400).json({ error: `平台 ${platform} 不支持从本机读取登录态` })
+    }
     const name = String(req.body?.name || '').trim()
-    const { token, deviceId } = await accounts.readLocalTraeCredential()
-    const { existing, account } = accounts.addAccountValidated('trae', name || 'Trae 本机账号', { token, deviceId })
+    const credential = await adapter.readLocalCredential()
+    const { existing, account } = accounts.addAccountValidated(
+      platform,
+      name || `${adapter.name} 本机账号`,
+      credential,
+    )
     res.json({ ok: true, existing, id: account.id, name: account.name })
   }))
 
   /**
-   * 从本机 Trae 桌面端一键刷新已有 Trae 账号的凭证(token 过期时免删号重加)
+   * 从本机客户端一键刷新已有账号的凭证(token 过期时免删号重加)
    */
-  app.post('/api/accounts/:id/refresh-trae', wrap(async (req, res) => {
+  app.post('/api/accounts/:id/refresh-local', wrap(async (req, res) => {
     const target = store.getAccount(req.params.id)
     if (!target) {
       return res.status(404).json({ error: '账号不存在' })
     }
-    if (target.platform !== 'trae') {
-      return res.status(400).json({ error: '仅 Trae 账号支持从本机刷新凭证' })
+    const adapter = adapters.getAdapter(target.platform)
+    if (!adapter || typeof adapter.readLocalCredential !== 'function') {
+      return res.status(400).json({ error: `平台 ${target.platform} 不支持从本机刷新凭证` })
     }
-    const { token, deviceId } = await accounts.readLocalTraeCredential()
-    const { existing, account } = accounts.updateAccountValidated(target.id, { credential: { token, deviceId } })
+    const credential = await adapter.readLocalCredential()
+    const { existing, account } = accounts.updateAccountValidated(target.id, { credential })
     if (existing) {
       return res.status(409).json({ error: `本机读取的凭证与已有账号「${account.name}」重复` })
     }

@@ -39,6 +39,32 @@ describe('lib/scheduler', () => {
     assert.equal(scheduler.needsCheckinToday({ lastCheckin: { ok: true, time: yesterday } }, today), true)
   })
 
+  it('Qoder 按 10:00 换轮单独判断是否已签,不受自然日影响', () => {
+    const at = (iso) => new Date(iso).getTime()
+    const account = { platform: 'qoder', lastCheckin: { ok: true, time: '2026-12-15T10:30:00+08:00' } }
+
+    // 次日 09:00 仍在「12-15 10:00」开始的那一轮里,已签,不该再请求
+    assert.equal(scheduler.needsCheckinToday(account, '2026-12-16', at('2026-12-16T09:00:00+08:00')), false)
+    // 次日 10:05 新一轮开始,上一轮的成功不算本轮
+    assert.equal(scheduler.needsCheckinToday(account, '2026-12-16', at('2026-12-16T10:05:00+08:00')), true)
+    // 本轮已签过则不再签
+    assert.equal(scheduler.needsCheckinToday(
+      { platform: 'qoder', lastCheckin: { ok: true, time: '2026-12-16T10:05:00+08:00' } },
+      '2026-12-16',
+      at('2026-12-16T15:00:00+08:00'),
+    ), false)
+
+    // 其它平台仍按自然日:昨天签的算今天没签
+    const nowMs = at('2026-12-16T09:00:00+08:00')
+    const d = new Date(nowMs)
+    const todayKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    assert.equal(scheduler.needsCheckinToday(
+      { platform: 'trae', lastCheckin: { ok: true, time: new Date(nowMs - 86400000).toISOString() } },
+      todayKey,
+      nowMs,
+    ), true)
+  })
+
   it('validateScheduleInput 拒绝越界值并接受合法值', () => {
     assert.equal(scheduler.validateScheduleInput({ enabled: true, hour: 24, minute: 0, retryIntervalMinutes: 30, maxAttempts: 3 }).ok, false)
     assert.equal(scheduler.validateScheduleInput({ enabled: true, hour: 8, minute: 60, retryIntervalMinutes: 30, maxAttempts: 3 }).ok, false)

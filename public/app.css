@@ -191,8 +191,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 10px;
-  letter-spacing: .14em;
-  text-transform: uppercase;
+  letter-spacing: .06em;
   color: #a89f8e;
   border: 1px solid var(--line);
   border-radius: 2px;

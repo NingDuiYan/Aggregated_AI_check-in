@@ -16,3 +16,9 @@ logs/
 
 # 本地截图与临时产物
 .screenshots/
+
+# 证书与私钥
+*.pem
+*.key
+*.p12
+*.pfx

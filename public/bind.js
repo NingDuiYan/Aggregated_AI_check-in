@@ -78,7 +78,7 @@ function choosePlatform(id) {
 
   const parts = []
   if (currentPlatform.supportsLocalRead) {
-    parts.push(`<button type="button" class="btn-primary" id="traeLocalBtn" style="width:100%" onclick="saveTraeLocal()">从本机读取登录态</button>
+    parts.push(`<button type="button" class="btn-primary" id="localReadBtn" style="width:100%" onclick="saveLocalAccount('${esc(currentPlatform.id)}')">从本机读取登录态</button>
       <details class="manual-token"><summary>读取失败?手动填写</summary>
         ${credentialFieldsHtml(currentPlatform, 'cred')}
         <div class="modal-actions"><button type="button" class="btn-primary" onclick="saveAccount(this)">保存</button></div>
@@ -153,7 +153,7 @@ function openEditModal(id) {
 
   const parts = []
   if (adapter.supportsLocalRead) {
-    parts.push(`<button type="button" class="btn-primary" id="editTraeRefreshBtn" style="width:100%" onclick="refreshTraeAccount()">从本机刷新登录态</button>`)
+    parts.push(`<button type="button" class="btn-primary" id="editLocalRefreshBtn" style="width:100%" onclick="refreshLocalAccount()">从本机刷新登录态</button>`)
   } else if (adapter.bindSupported) {
     parts.push(`<button type="button" class="btn-primary" id="editWbRebindBtn" style="width:100%" onclick="startWbRebind()">重新扫码更新 Cookie</button>`)
   }
@@ -213,12 +213,13 @@ async function submitEditAccount(btn) {
   }
 }
 
-async function refreshTraeAccount() {
+/** 从本机客户端刷新已有账号的登录态 */
+async function refreshLocalAccount() {
   const id = document.getElementById('editAccountId').value
-  const btn = document.getElementById('editTraeRefreshBtn')
+  const btn = document.getElementById('editLocalRefreshBtn')
   if (btn) { btn.disabled = true; btn.textContent = '读取中...' }
   try {
-    const r = await api(`/api/accounts/${id}/refresh-trae`, { method: 'POST' })
+    const r = await api(`/api/accounts/${id}/refresh-local`, { method: 'POST' })
     closeModal('editModal')
     toast(`已从本机刷新「${r.name}」的登录态`)
     refresh()
@@ -262,24 +263,23 @@ function cancelEditBind() {
 
 // ---------- 扫码流程(新增 & 重绑共用) ----------
 
-async function saveTraeLocal() {
-  const btn = document.getElementById('traeLocalBtn')
-  btn.disabled = true
-  btn.textContent = '读取中...'
+/** 从本机客户端读取登录态并添加账号(平台是否支持由 supportsLocalRead 决定) */
+async function saveLocalAccount(platform) {
+  const btn = document.getElementById('localReadBtn')
+  if (btn) { btn.disabled = true; btn.textContent = '读取中...' }
   try {
-    const r = await api('/api/accounts/trae/local', {
+    const r = await api(`/api/accounts/${platform}/local`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: document.getElementById('accountName').value.trim() }),
     })
     closeModal('addModal')
-    toast(r.existing ? `账号「${r.name}」已存在` : `已添加 Trae 账号「${r.name}」`)
+    toast(r.existing ? `账号「${r.name}」已存在` : `已添加「${r.name}」`)
     refresh()
   } catch (e) {
     toast(`读取失败:${e.message}`, true)
   } finally {
-    btn.disabled = false
-    btn.textContent = '从本机读取登录态'
+    if (btn) { btn.disabled = false; btn.textContent = '从本机读取登录态' }
   }
 }
 

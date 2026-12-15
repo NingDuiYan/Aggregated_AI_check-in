@@ -21,15 +21,21 @@
 
 ## 2. 已完成里程碑
 
-### Phase 1.6：AI 平台适配器扩展（进行中）
+### Phase 1.6：AI 编程平台适配器扩展（进行中）
 
-目标：把「AI 平台每日签到领额度/积分」这一类站点接入统一调度，并给无公开接口的平台留出自助入口。
+目标：只围绕「个人 AI 编程 / 编辑器类」平台的每日签到领额度做扩展，保持项目定位单一。
 
-- **魔搭 ModelScope**：新增 `lib/adapters/modelscope.js`。魔搭没有签到接口，服务端按当天首次登录发放 200 魔粒（绑定阿里云再 +50），适配器用访问令牌（`Authorization: Bearer`）或整串 Cookie 请求 `GET /api/v1/users/login/info` 触发发放；同日重复调用不会重复发放。
-- **讯飞 AStudio**：新增 `lib/adapters/astudio.js`。每日登录积分以「待领取弹窗」形式下发，适配器先查 `client-popups/pending` 里的 `DAILY_REWARD_DIALOG`，再 `POST client-popups/complete` 领取；cookie 由 `accountId` / `token` / `ssoSessionId` 拼出，业务码 1002/1005/80000 标记凭证过期。
-- **自定义 HTTP 签到**：新增 `lib/adapters/custom.js`。智谱清言等站点签到请求带私有请求头、无公开接口，适配器把地址/方法/请求头/请求体存进账号凭证，支持 `successKeyword` 判成功、`expiredKeyword` 判过期，未配置关键词时以 HTTP 2xx 为成功。
-- **回归测试**：`test/adapters.test.js` 新增三个适配器的用例（令牌/ Cookie 组头、弹窗领取与已到账、业务码过期、关键词判定、非法 JSON 兜底）。
-- **前端零改动**：三个平台均通过 `credentialSchema` 自动出现在添加/更新表单中，标签配色按 id 哈希分配。
+- **定位纠偏**：确认项目只接 Trae、WorkBuddy 这类 AI 编程平台的每日签到领积分/额度；模型社区（魔搭 ModelScope）、聊天助手（智谱清言）、通用网站签到均不属于范围，已移除对应的临时适配器（`modelscope` / `astudio` / `custom`）。
+- **新增 Qoder 适配器**（`lib/adapters/qoder.js`）：个人访问令牌（PAT）换短期 jobToken 后领取每日赠送积分；区分国内版 `openapi.qoder.com.cn` 与海外版 `openapi.qoder.sh`（凭证 `region`，默认国内版）；每日活动按 UTC+8 的 10:00 换轮，早于 10:00 返回「活动未开始」交给调度重试，重复领取（`replayed`）与 `claimStatus !== CLAIMABLE` 均按「今日已领」处理。
+- **新增 ZCode 适配器**（`lib/adapters/zcode.js`）：`GET /api/v1/marketing/touch?seq=0` 读客户端横幅投放，递归提取 `claim_zcode_plan` 的 `plan_id` 后逐个 `POST /api/v1/zcode-plan/billing/claim`；业务码 1003 视为已领，3007 明确提示「需在 ZCode 客户端内领取（客户端安全校验）」，没有横幅时返回未完成以便重试。
+- **新增 MiniMax Code 适配器**（`lib/adapters/minimax.js`）：`signin/status` + `signin/claim`，按客户端算法附加 `x-timestamp` / `x-signature`（`md5(时间戳 + 盐 + 请求体)`）；自行跟随 307 重定向以保留 `Authorization`；`status=3` 与 `claim_result=2` 均按今日已签处理。
+- **本机读取通用化**：适配器新增可选 `readLocalCredential()`，新增通用路由 `POST /api/accounts/:platform/local`、`POST /api/accounts/:id/refresh-local`，前端「从本机读取/刷新」按钮改为 schema 驱动（Trae、ZCode 自动出现，不再写死 Trae 文案）；`scripts/decrypt-token.js` 的调用下沉到 `lib/local/trae.js`。
+- **ZCode 本机读取**：新增 `lib/local/zcode.js`，解密 `~/.zcode/v2/credentials.json` 的 `zcodejwttoken`，兼容明文、`enc:v1`、`enc:v2:env` 与 `enc:v2:os`（Windows 经 CredReadW 读系统凭据管理器）；已在本机 ZCode 4.x 实测读取成功。
+- **MiniMax 本机读取**：新增 `lib/local/minimax.js`，读 `~/.minimax/auth/<env>/<region>/mcode-public/auth.json` 的 `records`，取过期时间最晚的一条，并按目录推断国内站 / 国际站；只读 access token，不替客户端刷新（refresh token 一次性，动它会顶掉客户端登录）。
+- **已知限制**：MiniMax 的 token 过期后仍需打开客户端刷新（服务端不代刷）；ZCode 的礼包领取若被客户端安全校验拦截，只能在 ZCode App 内完成。
+- **Qoder 轮次单独判断**：适配器新增可选钩子 `dayStart(now)` 声明「当天」起点，`scheduler.needsCheckinToday` 对这类平台按本轮（UTC+8 10:00 → 次日 09:59）判断是否已签，不再套自然日。修复了次日 8:30 把上一轮的成功误判成「今天没签」、反复请求直到耗尽重试次数的问题。
+- **测试**：`test/adapters.test.js` 用 mock fetch 覆盖三家平台的过期 / 已签 / 成功 / 异常分支，`test/local.test.js` 覆盖 ZCode 明文与 `enc:v1` 解密、MiniMax 记录挑选与过期兜底、缺失文件时的 400；`npm run check && npm test` 全绿（34 项）。
+
 - **Windows 常驻运行**：新增 `scripts/service/start-hidden.vbs`（隐藏窗口启动、日志重定向到 `logs/service.log`）、`install.ps1`、`uninstall.ps1` 与 `npm run service:install` / `service:uninstall`。计划任务登录后触发、不限执行时长、异常退出一分钟内最多重启 3 次；卸载只删任务，不动 `data/`。
 - **签到统计面板**：新增 `lib/stats.js`（`summarize` 纯函数 + `buildStats`）与 `GET /api/stats?days=7|30`，按日期 / 平台 / 账号统计次数、成功、失败与成功率；前端在账号列表下方新增统计卡片（成功率概览、每日趋势柱状、平台拆表），支持 7/30 天切换，随签到操作与 60 秒轮询自动刷新。统计口径只覆盖 `history.json` 实际保留的记录，不对缺失天数补算，因此不虚构成功率。
 
@@ -97,7 +103,7 @@
 ## 3. 当前已知限制与技术债
 
 1. **凭证明文存储**：`data/accounts.json` 与 `data/settings.json` 明文保存在本机，仅适用于本机/个人可信环境；若公网部署或开放多用户，必须先实现鉴权与 AES-256-GCM 静态加密。
-2. **版本控制**：当前工作目录尚未初始化 Git 仓库（非 git repo），建议尽快 `git init` 建立提交基线。
+2. **版本控制**：当前工作目录尚未初始化 Git 仓库（非 git repo），建议尽快 `git init` 建立提交基线。初始化前请按 [AGENTS.md](./AGENTS.md) 6.1 复核忽略规则，确保 `data/`、`logs/`、`.env*`、本机客户端凭据与截图不会进入仓库。
 3. **无头扫码流程依赖页面 DOM**：WorkBuddy 扫码绑定依赖目标登录页按钮与二维码结构，若目标站点改版需同步调整 `lib/bind/workbuddy.js` 中的选择器；绑定会话保存在内存中，服务重启后需重新发起。
 
 ---
@@ -105,8 +111,8 @@
 ## 4. 后续待办规划（Backlog）
 
 ### P1（推荐下一步）
-- [ ] **接入更多常用平台适配器**：优先接入纯 API / Cookie 型常用站点，验证插件化扩展效率。
 - [ ] **初始化 Git 仓库与版本基线**：确认 `.gitignore` 生效后建立初始提交。
+- [ ] **真实签到冒烟验证**：用 ZCode / MiniMax 本机读取各添加一个账号并手动签到一次，确认横幅投放、签到表解析与过期提示符合预期。
 
 ### P2（能力扩展）
 - [ ] **多渠道通知扩展**：按需增加飞书 / 钉钉 / 企业微信 Webhook、Webhook 自定义模板。
