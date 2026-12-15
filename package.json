@@ -1,0 +1,22 @@
+{
+  "name": "auto-checkin-server",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Trae 与 WorkBuddy 多账号自动签到服务(网页管理)",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js",
+    "check": "node --check server.js && node --check public/app.js && node --check public/bind.js && node --check public/settings.js && node --check lib/store.js && node --check lib/accounts.js && node --check lib/browser.js && node --check lib/checkin.js && node --check lib/scheduler.js && node --check lib/notify.js && node --check lib/stats.js && node --check lib/adapters/index.js && node --check lib/adapters/trae.js && node --check lib/adapters/workbuddy.js && node --check lib/adapters/modelscope.js && node --check lib/adapters/astudio.js && node --check lib/adapters/custom.js && node --check lib/bind/workbuddy.js && node --check scripts/decrypt-token.js",
+    "extract:trae": "node scripts/decrypt-token.js",
+    "service:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/service/install.ps1",
+    "service:uninstall": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/service/uninstall.ps1"
+  },
+  "dependencies": {
+    "express": "4.21.2",
+    "playwright": "1.55.0"
+  }
+}

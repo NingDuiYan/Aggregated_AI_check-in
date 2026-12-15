@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>每日签到管理</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%230b0a09'/%3E%3Cpath d='M16 6l2.4 7.6L26 16l-7.6 2.4L16 26l-2.4-7.6L6 16l7.6-2.4z' fill='%23c8a45c'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<div class="container">
+  <header class="masthead">
+    <div>
+      <div class="eyebrow">Automated Check-in Ledger</div>
+      <p class="subtitle" id="mastheadSub">多平台账号自动签到聚合,每天 08:30 自动执行,服务启动后会自动补签当天(保持本服务运行)</p>
+    </div>
+    <div class="masthead-meta" id="mastheadMeta"><span class="meta-dot"></span>08:30 自动执行</div>
+  </header>
+
+  <div class="toolbar">
+    <button class="btn-primary" id="btnCheckinAll" onclick="checkinAll()">全部签到</button>
+    <button class="btn-ghost" onclick="openAddModal()">添加账号</button>
+  </div>
+
+  <div class="section-title">
+    <span>账号列表</span>
+    <span class="rule"></span>
+    <span class="next-run" id="nextRun">下次自动签到 --</span>
+  </div>
+  <div id="accountList"><div class="empty">加载中...</div></div>
+
+  <div class="section-title">
+    <span>签到统计</span>
+    <span class="rule"></span>
+    <span class="stats-switch">
+      <button type="button" class="btn-ghost btn-xs" id="statsBtn7" onclick="switchStatsDays(7)">近 7 天</button>
+      <button type="button" class="btn-ghost btn-xs" id="statsBtn30" onclick="switchStatsDays(30)">近 30 天</button>
+    </span>
+  </div>
+  <div class="card stats-card" id="statsCard"><div class="empty">加载中...</div></div>
+
+  <div class="section-title">
+    <span>签到记录 · 最近 50 条</span>
+    <span class="rule"></span>
+  </div>
+  <div class="card" id="historyList"><div class="empty">暂无记录</div></div>
+
+  <div class="section-title">
+    <span>系统设置 · 调度与通知</span>
+    <span class="rule"></span>
+  </div>
+  <div class="settings-split">
+    <div class="card" id="scheduleCard" style="padding:16px 18px">
+      <div class="channel-name" style="margin-top:0">定时调度</div>
+      <label class="check-row">
+        <input type="checkbox" id="schedEnabled" onchange="syncScheduleCardState()">
+        开启每日自动签到(关闭后仅手动触发)
+      </label>
+      <div class="schedule-grid">
+        <div class="field">
+          <label>小时 (0-23)</label>
+          <input id="schedHour" type="number" min="0" max="23" value="8">
+        </div>
+        <div class="field">
+          <label>分钟 (0-59)</label>
+          <input id="schedMinute" type="number" min="0" max="59" value="30">
+        </div>
+        <div class="field">
+          <label>重试间隔(分)</label>
+          <input id="schedRetry" type="number" min="5" max="240" value="30">
+        </div>
+        <div class="field">
+          <label>单日最多次数</label>
+          <input id="schedMax" type="number" min="1" max="10" value="3">
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-primary" onclick="saveScheduleSettings(this)">保存调度设置</button>
+      </div>
+    </div>
+
+    <div class="card" style="padding:16px 18px">
+      <div class="channel-name" style="margin-top:0">自动签到推送</div>
+      <label class="check-row">
+        <input type="checkbox" id="onlyFail">
+        仅在有账号签到失败时推送
+      </label>
+      <div id="notifyChannels"></div>
+      <div class="hint" style="margin:8px 0 14px">secret 字段保存后不回显,留空保持不变;修改后先保存再测试。</div>
+      <div class="modal-actions">
+        <button class="btn-ghost" onclick="testNotify()">发送测试</button>
+        <button class="btn-primary" onclick="saveSettings()">保存通知设置</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 添加账号弹层:选平台 → schema 驱动表单 / 扫码绑定 -->
+<div class="modal-mask" id="addModal">
+  <div class="modal">
+    <h2>添加账号</h2>
+    <div id="addStep1">
+      <div class="field"><label>选择平台</label></div>
+      <div class="platform-grid" id="platformGrid"></div>
+      <div class="modal-actions"><button class="btn-ghost" onclick="closeModal('addModal')">取消</button></div>
+    </div>
+    <div id="addStep2" style="display:none">
+      <div class="field"><label>备注名(可选,如「大号」「小号」)</label><input id="accountName" placeholder="不填则自动命名"></div>
+      <div id="platformForm"></div>
+      <div id="bindArea" style="display:none">
+        <div class="qr-box">
+          <div class="qr-placeholder" id="qrPlaceholder">二维码生成中...</div>
+          <img id="qrImg" alt="登录二维码" style="display:none">
+        </div>
+        <div class="qr-status" id="qrStatus">请用微信「扫一扫」登录(5 分钟内有效)</div>
+      </div>
+      <div class="modal-actions"><button class="btn-ghost" onclick="backToPlatformList()">返回</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- 更新已有账号弹层:改备注 / 刷新凭证 / 重新扫码 -->
+<div class="modal-mask" id="editModal">
+  <div class="modal">
+    <h2>更新账号</h2>
+    <input type="hidden" id="editAccountId">
+    <div class="field"><label>备注名</label><input id="editAccountName" placeholder="账号备注名"></div>
+    <div id="editFormBody"></div>
+    <div id="editBindArea" style="display:none">
+      <div class="qr-box">
+        <div class="qr-placeholder" id="editQrPlaceholder">二维码生成中...</div>
+        <img id="editQrImg" alt="登录二维码" style="display:none">
+      </div>
+      <div class="qr-status" id="editQrStatus">请用微信「扫一扫」更新登录态(5 分钟内有效)</div>
+      <div class="modal-actions"><button class="btn-ghost" onclick="cancelEditBind()">返回</button></div>
+    </div>
+    <div class="modal-actions" id="editFooter">
+      <button class="btn-ghost" onclick="closeModal('editModal')">取消</button>
+      <button class="btn-primary" onclick="submitEditAccount(this)">保存修改</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast"></div>
+<script src="/bind.js"></script>
+<script src="/settings.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>
